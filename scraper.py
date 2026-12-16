@@ -3,10 +3,12 @@ import os
 import re
 import json
 import time
+from datetime import date, datetime, timedelta
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import List, Optional, Tuple, Set
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 import feedparser
 import pandas as pd
@@ -17,11 +19,15 @@ from playwright.sync_api import sync_playwright
 
 BASE = "https://kind.krx.co.kr"
 DEFAULT_RSS = (
-    "http://kind.krx.co.kr:80/disclosure/rsstodaydistribute.do"
-    "?method=searchRssTodayDistribute&mktTpCd=0&currentPageSize=500"
+    "https://kind.krx.co.kr/disclosure/rsstodaydistribute.do"
+    "?method=searchRssTodayDistribute&repIsuSrtCd=&mktTpCd=0"
+    "&searchCorpName=&currentPageSize=500"
 )
 
 RSS_URL = os.getenv("RSS_URL", DEFAULT_RSS)
+DETAILS_URL = os.getenv(
+    "DETAILS_URL", "https://kind.krx.co.kr/disclosure/details.do"
+)
 
 KEYWORDS = [
     x.strip()
@@ -35,6 +41,11 @@ KEYWORDS = [
 HEADLESS = os.getenv("HEADLESS", "true").lower() == "true"
 LIMIT = int(os.getenv("LIMIT", "30"))
 RUN_ONE_ACPTNO = os.getenv("RUN_ONE_ACPTNO", "").strip()
+DETAIL_LOOKBACK_DAYS = max(int(os.getenv("DETAIL_LOOKBACK_DAYS", "2")), 0)
+DETAIL_MAX_PAGES = max(int(os.getenv("DETAIL_MAX_PAGES", "10")), 1)
+DETAIL_PAGE_SIZE = min(max(int(os.getenv("DETAIL_PAGE_SIZE", "100")), 15), 100)
+DETAIL_FROM = os.getenv("KIND_BACKFILL_FROM", "").strip()
+DETAIL_TO = os.getenv("KIND_BACKFILL_TO", "").strip()
 
 GOOGLE_SHEET_ID = os.environ.get("GOOGLE_SHEET_ID", "").strip()
 GOOGLE_CREDENTIALS_JSON = (
@@ -54,6 +65,34 @@ class Target:
     acpt_no: str
     title: str
     link: str
+
+
+def _date_text(value: str) -> str:
+    """Return a KIND-compatible YYYY-MM-DD date or an empty string."""
+    text = (value or "").strip().replace(".", "-").replace("/", "-")
+    text = re.sub(r"\s+", "", text)
+    match = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", text)
+    if not match:
+        raise ValueError(f"날짜 형식이 올바르지 않습니다: {value!r}")
+    return date(int(match.group(1)), int(match.group(2)), int(match.group(3))).isoformat()
+
+
+def detail_date_range() -> Tuple[str, str]:
+    """Use an explicit backfill range, otherwise a small rolling safety window."""
+    if bool(DETAIL_FROM) != bool(DETAIL_TO):
+        raise ValueError("KIND_BACKFILL_FROM과 KIND_BACKFILL_TO를 함께 지정해야 합니다.")
+
+    if DETAIL_FROM and DETAIL_TO:
+        start = _date_text(DETAIL_FROM)
+        end = _date_text(DETAIL_TO)
+    else:
+        end_date = date.today()
+        start_date = end_date - timedelta(days=DETAIL_LOOKBACK_DAYS)
+        start, end = start_date.isoformat(), end_date.isoformat()
+
+    if start > end:
+        raise ValueError(f"조회 시작일이 종료일보다 늦습니다: {start} > {end}")
+    return start, end
 
 
 def extract_acpt_no(text: str) -> Optional[str]:
@@ -116,6 +155,123 @@ def parse_rss_targets() -> List[Target]:
         if t.acpt_no not in uniq:
             uniq[t.acpt_no] = t
     return list(uniq.values())
+
+
+def _detail_target_from_row(row) -> Optional[Target]:
+    """Parse a row from KIND 상세검색 결과."""
+    viewer = row.find("a", href="#viewer", onclick=re.compile(r"openDisclsViewer"))
+    if viewer is None:
+        return None
+
+    onclick = viewer.get("onclick", "")
+    match = re.search(r"openDisclsViewer\(\s*['\"](\d{14})['\"]", onclick)
+    if not match:
+        return None
+
+    cells = row.find_all("td")
+    if len(cells) < 2:
+        return None
+
+    title = viewer.get("title") or viewer.get_text(" ", strip=True)
+    title = re.sub(r"^\s*\[정정\]\s*", "[정정] ", title).strip()
+    acpt_no = match.group(1)
+    return Target(acpt_no=acpt_no, title=title, link=viewer_url(acpt_no))
+
+
+def parse_detail_targets(from_date: str, to_date: str) -> List[Target]:
+    """Query KIND 상세검색 for the target disclosure families.
+
+    RSS is intentionally kept as the fast path, but it is a today-only feed.
+    상세검색 provides the date-range path needed for reliability and backfill.
+    """
+    # KIND uses separate codes for 수시공시 and 신고사항. Both are needed for
+    # 증자/감자 and 주식관련사채 because the same business event can be filed
+    # under either family.
+    form = [
+        ("method", "searchDetailsSub"),
+        ("currentPageSize", str(DETAIL_PAGE_SIZE)),
+        ("orderMode", "1"),
+        ("orderStat", "D"),
+        ("forward", "details_sub"),
+        ("fromDate", from_date),
+        ("toDate", to_date),
+        ("disclosureType01", "0145|0119"),  # 증자/감자, 주식관련사채
+        ("pDisclosureType01", "0145|0119"),
+        ("disclosureType04", "0427|0424"),  # 신고사항의 동일 분류
+        ("pDisclosureType04", "0427|0424"),
+        ("searchCorpName", ""),
+        ("searchCodeType", ""),
+        ("repIsuSrtCd", ""),
+        ("allRepIsuSrtCd", ""),
+        ("oldSearchCorpName", ""),
+        ("business", ""),
+        ("securities", ""),
+        ("settlementMonth", ""),
+        ("enterprise", ""),
+        ("submitOblgNm", ""),
+        ("reportNm", ""),
+        ("reportCd", ""),
+    ]
+
+    targets: List[Target] = []
+    for page_index in range(1, DETAIL_MAX_PAGES + 1):
+        payload = list(form) + [("pageIndex", str(page_index))]
+        request = Request(
+            DETAILS_URL,
+            data=urlencode(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "DGVC-KIND-disclosure-collector/2.0",
+            },
+            method="POST",
+        )
+        with urlopen(request, timeout=30) as response:
+            html = response.read().decode("utf-8", errors="replace")
+
+        soup = BeautifulSoup(html, "lxml")
+        page_targets = []
+        for row in soup.select("table.list tbody tr"):
+            target = _detail_target_from_row(row)
+            if target:
+                page_targets.append(target)
+
+        targets.extend(page_targets)
+        if len(page_targets) < DETAIL_PAGE_SIZE:
+            break
+
+    uniq = {}
+    for target in targets:
+        uniq.setdefault(target.acpt_no, target)
+    return list(uniq.values())
+
+
+def collect_targets() -> Tuple[List[Target], int, int, str, str]:
+    """Merge RSS and date-range results, keeping RSS as a fast source."""
+    rss_targets = parse_rss_targets()
+    detail_from, detail_to = detail_date_range()
+
+    try:
+        detail_targets = parse_detail_targets(detail_from, detail_to)
+    except Exception as exc:
+        # A temporary KIND search failure must not hide valid RSS results.
+        print(f"[WARN] KIND 상세검색 실패: {exc}")
+        detail_targets = []
+
+    merged = {}
+    for target in rss_targets + detail_targets:
+        merged.setdefault(target.acpt_no, target)
+    return list(merged.values()), len(rss_targets), len(detail_targets), detail_from, detail_to
+
+
+def write_github_summary(message: str):
+    summary_path = os.getenv("GITHUB_STEP_SUMMARY", "").strip()
+    if not summary_path:
+        return
+    try:
+        with open(summary_path, "a", encoding="utf-8") as handle:
+            handle.write(message.rstrip() + "\n")
+    except Exception as exc:
+        print(f"[WARN] GitHub Summary 기록 실패: {exc}")
 
 
 def is_block_page(html: str) -> bool:
@@ -430,13 +586,31 @@ def run():
 
     if RUN_ONE_ACPTNO:
         targets = [Target(acpt_no=RUN_ONE_ACPTNO, title=f"MANUAL_{RUN_ONE_ACPTNO}", link="")]
+        rss_count = 0
+        detail_count = 0
+        detail_from = detail_to = "manual"
     else:
-        targets = parse_rss_targets()
-        targets = [t for t in targets if t.acpt_no not in seen_set]
-        targets = targets[:LIMIT] if LIMIT > 0 else targets
+        targets, rss_count, detail_count, detail_from, detail_to = collect_targets()
+        targets = [target for target in targets if target.acpt_no not in seen_set]
+        if LIMIT > 0:
+            targets = targets[:LIMIT]
+
+    print(
+        f"[CHECK] RSS={rss_count} / 상세검색={detail_count} / "
+        f"신규={len(targets)} / 기존 seen={len(seen_set)} / "
+        f"조회기간={detail_from}~{detail_to}"
+    )
 
     if not targets:
-        print("[INFO] 처리할 대상이 없습니다.")
+        print("[WARN] 처리할 새 대상이 없습니다. 원본 조회는 성공했지만 시트 추가 건수는 0건입니다.")
+        write_github_summary(
+            "## KIND 수집 결과\n"
+            f"- 원본 조회 기간: `{detail_from} ~ {detail_to}`\n"
+            f"- RSS 대상: `{rss_count}`건\n"
+            f"- 상세검색 대상: `{detail_count}`건\n"
+            f"- 신규 처리: `0`건\n"
+            "> 원본 조회는 완료되었지만 새 행은 추가되지 않았습니다.\n"
+        )
         return
 
     run_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -480,7 +654,16 @@ def run():
         context.close()
         browser.close()
 
-    print(f"[DONE] ok={ok} / total_seen={len(load_seen_from_sheet(seen_ws))}")
+    total_seen = len(load_seen_from_sheet(seen_ws))
+    print(f"[DONE] ok={ok} / attempted={len(targets)} / total_seen={total_seen}")
+    write_github_summary(
+        "## KIND 수집 결과\n"
+        f"- 원본 조회 기간: `{detail_from} ~ {detail_to}`\n"
+        f"- RSS 대상: `{rss_count}`건\n"
+        f"- 상세검색 대상: `{detail_count}`건\n"
+        f"- 처리 성공: `{ok}`건 / 시도: `{len(targets)}`건\n"
+        f"- seen 누적: `{total_seen}`건\n"
+    )
 
 
 if __name__ == "__main__":
