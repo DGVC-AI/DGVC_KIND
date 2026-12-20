@@ -520,9 +520,9 @@ def build_dump_rows(acpt_no: str, title: str, src_url: str, category: str, dfs: 
 
 
 def append_rows_chunked(ws, rows: List[List[str]], min_cols: int = 220, chunk: int = 200):
-    max_len = max((len(r) for r in rows), default=0)
-    ensure_sheet_size(ws, extra_rows_needed=len(rows), min_cols=max(min_cols, max_len + 5))
-
+    # Sheets append API가 필요한 행을 자동으로 확장하므로, 매 flush마다
+    # 여분 행을 미리 추가하지 않습니다. 기존 방식은 RAW_dump가 커질수록
+    # 불필요한 빈 셀을 계속 만들어 2,000만 셀 한도에 도달할 수 있습니다.
     for i in range(0, len(rows), chunk):
         ws.append_rows(rows[i:i + chunk], value_input_option="RAW")
         time.sleep(0.2)
