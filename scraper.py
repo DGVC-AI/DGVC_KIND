@@ -638,6 +638,17 @@ def run():
         )
 
         ok = 0
+        pending_dump_rows: List[List[str]] = []
+        pending_seen_rows: List[List[str]] = []
+
+        def flush_pending():
+            if pending_dump_rows:
+                append_rows_chunked(dump_ws, pending_dump_rows, min_cols=220, chunk=200)
+                pending_dump_rows.clear()
+            if pending_seen_rows:
+                append_rows_chunked(seen_ws, pending_seen_rows, min_cols=3, chunk=200)
+                pending_seen_rows.clear()
+
         for t in targets:
             try:
                 dfs, src = scrape_one(context, t)
@@ -652,16 +663,23 @@ def run():
                     run_ts=run_ts,
                 )
 
-                append_rows_chunked(dump_ws, rows)
-                append_seen(seen_ws, t.acpt_no, t.title)
+                pending_dump_rows.extend(rows)
+                pending_seen_rows.append(
+                    [t.acpt_no, t.title, datetime.now().strftime("%Y-%m-%d %H:%M:%S")]
+                )
                 ok += 1
                 print(f"[OK] {t.acpt_no} tables={len(dfs)}")
+
+                # 공시별 append 요청 대신 여러 공시를 묶어 Sheets API 호출 수를 줄입니다.
+                if len(pending_seen_rows) >= 25:
+                    flush_pending()
 
             except Exception as e:
                 print(f"[FAIL] {t.acpt_no} {t.title} :: {e}")
 
             time.sleep(0.5)
 
+        flush_pending()
         context.close()
         browser.close()
 
