@@ -867,15 +867,29 @@ def upsert_structured_row(
     headers: List[str],
     row_dict: Dict[str, Any],
     sheet_type: str,
+    row_cache: Optional[Dict[str, int]] = None,
+    value_cache: Optional[Dict[str, List[str]]] = None,
 ):
     row_values = [row_dict.get(h, "") for h in headers]
+    receipt_key = str(row_dict.get("접수번호", "")).strip()
 
-    target_row = find_row_by_key(ws, "접수번호", str(row_dict.get("접수번호", "")))
+    # 캐시가 있으면 공시마다 시트를 다시 읽지 않습니다. Google Sheets API의
+    # 분당 읽기 한도를 피하고, 반복 백필도 안정적으로 처리하기 위함입니다.
+    target_row = (
+        row_cache.get(receipt_key)
+        if row_cache is not None
+        else find_row_by_key(ws, "접수번호", receipt_key)
+    )
     end_col = gspread.utils.rowcol_to_a1(1, len(headers)).rstrip("1")
 
     if target_row:
         if sheet_type == "bond":
-            existing_row = ws.row_values(target_row)
+            existing_row = (
+                value_cache.get(receipt_key)
+                if value_cache is not None
+                else ws.row_values(target_row)
+            )
+            existing_row = existing_row or []
             preserve_cols = ["Put Option", "Call Option", "Call 비율", "YTC", "행사(전환)가액(원)"]
 
             for col in preserve_cols:
@@ -891,8 +905,17 @@ def upsert_structured_row(
 
         # 기존 공시는 원래 위치에서만 업데이트
         ws.update(f"A{target_row}:{end_col}{target_row}", [row_values])
+        if value_cache is not None:
+            value_cache[receipt_key] = row_values
         return "UPDATE", target_row
 
     # 신규 공시만 헤더 바로 아래 삽입
     ws.insert_row(row_values, index=2, value_input_option="RAW")
+    if row_cache is not None:
+        for key, row_num in list(row_cache.items()):
+            if row_num >= 2:
+                row_cache[key] = row_num + 1
+        row_cache[receipt_key] = 2
+    if value_cache is not None:
+        value_cache[receipt_key] = row_values
     return "INSERT_TOP", 2

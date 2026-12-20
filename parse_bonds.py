@@ -1512,6 +1512,20 @@ def run_parser():
 
     ensure_header(bond_ws, BOND_HEADERS)
 
+    # 시트 전체를 한 번만 읽고 접수번호별 행 위치/값을 캐시합니다.
+    # 기존에는 공시마다 find_row_by_key()가 시트를 재조회해 Sheets API
+    # 읽기 한도(429)를 소진했습니다.
+    sheet_values = bond_ws.get_all_values()
+    receipt_idx = BOND_HEADERS.index("접수번호")
+    row_cache = {}
+    value_cache = {}
+    for row_num, raw_row in enumerate(sheet_values[1:], start=2):
+        values = list(raw_row[: len(BOND_HEADERS)]) + [""] * max(0, len(BOND_HEADERS) - len(raw_row))
+        receipt = str(values[receipt_idx]).strip()
+        if receipt:
+            row_cache[receipt] = row_num
+            value_cache[receipt] = values
+
     records = load_raw_records(raw_ws)
     if RUN_ONLY_ACPTNO:
         records = [r for r in records if r["acpt_no"] == RUN_ONLY_ACPTNO]
@@ -1538,7 +1552,14 @@ def run_parser():
                 ]
             ):
                 row, missing, suspicious = parse_bond_record(rec)
-                mode, rownum = upsert_structured_row(bond_ws, BOND_HEADERS, row, "bond")
+                mode, rownum = upsert_structured_row(
+                    bond_ws,
+                    BOND_HEADERS,
+                    row,
+                    "bond",
+                    row_cache=row_cache,
+                    value_cache=value_cache,
+                )
                 ok += 1
                 print(f"[OK][BOND][{mode}] {acpt_no} {title}")
             else:
