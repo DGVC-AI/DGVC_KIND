@@ -231,14 +231,18 @@ def parse_detail_targets(from_date: str, to_date: str) -> List[Target]:
             html = response.read().decode("utf-8", errors="replace")
 
         soup = BeautifulSoup(html, "lxml")
+        page_rows = soup.select("table.list tbody tr")
         page_targets = []
-        for row in soup.select("table.list tbody tr"):
+        for row in page_rows:
             target = _detail_target_from_row(row)
             if target:
                 page_targets.append(target)
 
         targets.extend(page_targets)
-        if len(page_targets) < DETAIL_PAGE_SIZE:
+        # 관련 키워드로 걸러낸 page_targets 수가 아니라, 검색 결과의
+        # 전체 행 수로 마지막 페이지를 판단해야 합니다. 기타 공시가
+        # 섞인 페이지에서는 관련 건수만 보면 1페이지에서 조기 종료됩니다.
+        if len(page_rows) < DETAIL_PAGE_SIZE:
             break
 
     uniq = {}
