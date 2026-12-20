@@ -542,8 +542,12 @@ def scrape_one(context, t: Target) -> Tuple[List[pd.DataFrame], str]:
     url = viewer_url(t.acpt_no)
     page = context.new_page()
     try:
-        page.goto(url, wait_until="networkidle", timeout=60000)
-        page.wait_for_timeout(2000)
+        # KIND keeps background requests open, so ``networkidle`` may never
+        # happen even though the disclosure document is already available.
+        # Waiting for DOMContentLoaded avoids a false 60-second failure on
+        # GitHub-hosted runners.
+        page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        page.wait_for_timeout(3000)
 
         html_candidates = collect_candidate_htmls(page)
 
