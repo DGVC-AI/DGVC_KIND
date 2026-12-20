@@ -544,9 +544,10 @@ def scrape_one(context, t: Target) -> Tuple[List[pd.DataFrame], str]:
     try:
         # KIND keeps background requests open, so ``networkidle`` may never
         # happen even though the disclosure document is already available.
-        # Waiting for DOMContentLoaded avoids a false 60-second failure on
-        # GitHub-hosted runners.
-        page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        # Waiting for DOMContentLoaded can also stall on KIND's nested frames.
+        # ``commit`` returns as soon as the navigation response is received;
+        # the short settle period below gives the document frames time to fill.
+        page.goto(url, wait_until="commit", timeout=15000)
         page.wait_for_timeout(3000)
 
         html_candidates = collect_candidate_htmls(page)
