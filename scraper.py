@@ -174,6 +174,8 @@ def _detail_target_from_row(row) -> Optional[Target]:
 
     title = viewer.get("title") or viewer.get_text(" ", strip=True)
     title = re.sub(r"^\s*\[정정\]\s*", "[정정] ", title).strip()
+    if not match_keyword(title):
+        return None
     acpt_no = match.group(1)
     return Target(acpt_no=acpt_no, title=title, link=viewer_url(acpt_no))
 

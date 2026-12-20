@@ -16,10 +16,12 @@ from parse_common import (
     RAW_SHEET_NAME,
     RIGHTS_SHEET_NAME,
     RUN_ONLY_ACPTNO,
+    SORT_AFTER_WRITE,
     gs_open,
     ensure_ws,
     ensure_header,
     load_raw_records,
+    sort_sheet_by_receipt,
     clean_title,
     is_correction_title,
     extract_correction_after_map,
@@ -1616,6 +1618,9 @@ def run_parser():
             print(f"[FAIL] {acpt_no} {title} :: {e}")
 
     print(f"[DONE][RIGHTS_BONUS] ok={ok} skip={skip} fail={fail}")
+    if SORT_AFTER_WRITE:
+        sorted_rows = sort_sheet_by_receipt(rights_ws)
+        print(f"[SORT] {RIGHTS_SHEET_NAME} 날짜순 정렬 완료 :: rows={sorted_rows}")
 
 
 if __name__ == "__main__":

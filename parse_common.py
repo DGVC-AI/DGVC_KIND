@@ -6,6 +6,7 @@ from typing import Dict, List, Tuple, Optional, Any
 
 import gspread
 import pandas as pd
+from gspread.utils import rowcol_to_a1
 
 GOOGLE_SHEET_ID = os.environ.get("GOOGLE_SHEET_ID", "").strip()
 GOOGLE_CREDENTIALS_JSON = (
@@ -18,6 +19,42 @@ RIGHTS_SHEET_NAME = os.getenv("RIGHTS_SHEET_NAME", "K_유상증자")
 BOND_SHEET_NAME = os.getenv("BOND_SHEET_NAME", "K_주식연계채권")
 
 RUN_ONLY_ACPTNO = os.getenv("RUN_ONLY_ACPTNO", "").strip()
+SORT_AFTER_WRITE = os.getenv("SORT_AFTER_WRITE", "false").strip().lower() in {"1", "true", "yes", "y"}
+
+
+def sort_sheet_by_receipt(ws, receipt_idx: int = -1) -> int:
+    """Sort a disclosure output sheet newest-first by 접수번호.
+
+    접수번호 is a 14-digit timestamp-like identifier, so lexical ordering is
+    equivalent to chronological ordering. Values are rewritten only when the
+    order actually changes; cell formatting is left untouched by gspread.
+    """
+    values = ws.get_all_values()
+    if len(values) <= 2:
+        return 0
+
+    header = list(values[0])
+    width = len(header)
+    body = []
+    for row in values[1:]:
+        padded = list(row[:width]) + [""] * max(0, width - len(row))
+        body.append(padded)
+
+    def sort_key(row):
+        receipt = str(row[receipt_idx]).strip() if len(row) > abs(receipt_idx) else ""
+        return (receipt.isdigit(), receipt)
+
+    sorted_body = sorted(body, key=sort_key, reverse=True)
+    if sorted_body == body:
+        return 0
+
+    end_col = rowcol_to_a1(1, width).rstrip("1")
+    ws.update(
+        range_name=f"A2:{end_col}{len(sorted_body) + 1}",
+        values=sorted_body,
+        value_input_option="USER_ENTERED",
+    )
+    return len(sorted_body)
 def gs_open():
     if not GOOGLE_SHEET_ID or not GOOGLE_CREDENTIALS_JSON:
         raise RuntimeError(

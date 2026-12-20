@@ -16,6 +16,11 @@ on:
         required: false
         default: "200"
         type: string
+      sort_after_write:
+        description: "백필 후 시트를 접수번호 날짜순으로 재정렬"
+        required: false
+        default: false
+        type: boolean
   schedule:
     - cron: "*/5 22,23 * * 0-4"
     - cron: "*/5 0-12 * * 1-5"
@@ -37,6 +42,7 @@ jobs:
       LIMIT: "30"
       KIND_BACKFILL_FROM: ${{ inputs.backfill_from }}
       KIND_BACKFILL_TO: ${{ inputs.backfill_to }}
+      SORT_AFTER_WRITE: ${{ inputs.sort_after_write || 'false' }}
       DETAIL_LOOKBACK_DAYS: "2"
       DETAIL_MAX_PAGES: "50"
       DETAIL_PAGE_SIZE: "100"

@@ -4,6 +4,7 @@ import re
 from parse_common import (
     RAW_SHEET_NAME, BOND_SHEET_NAME, RUN_ONLY_ACPTNO,
     gs_open, ensure_ws, ensure_header, load_raw_records, upsert_structured_row,
+    SORT_AFTER_WRITE, sort_sheet_by_receipt,
     clean_title, is_correction_title, extract_correction_after_map,
     detect_company_from_tables, extract_company_name_from_title,
     detect_market_from_title, detect_market_from_tables,
@@ -1549,6 +1550,9 @@ def run_parser():
             print(f"[FAIL] {acpt_no} {title} :: {e}")
 
     print(f"[DONE][BOND] ok={ok} skip={skip} fail={fail}")
+    if SORT_AFTER_WRITE:
+        sorted_rows = sort_sheet_by_receipt(bond_ws)
+        print(f"[SORT] {BOND_SHEET_NAME} 날짜순 정렬 완료 :: rows={sorted_rows}")
 
 
 if __name__ == "__main__":
