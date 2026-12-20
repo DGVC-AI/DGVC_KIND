@@ -220,14 +220,14 @@ def _upsert_rights_bonus_row(ws, row_map, value_map, row: Dict[str, Any]):
                 range_name=f"A{existing_row_idx}:{end_col}{existing_row_idx}",
                 values=[values],
             )
-            time.sleep(0.3)
+            time.sleep(1.05)
             value_map[key] = values
             return "update", existing_row_idx
         return "skip", existing_row_idx
 
     insert_at = 2
     ws.insert_rows([values], row=insert_at, value_input_option="USER_ENTERED")
-    time.sleep(0.3)
+    time.sleep(1.05)
 
     _shift_row_map_after_insert(row_map, insert_at)
     row_map[key] = insert_at
