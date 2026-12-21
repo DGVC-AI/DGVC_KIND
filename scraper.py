@@ -56,6 +56,7 @@ GOOGLE_CREDENTIALS_JSON = (
 DUMP_SHEET_NAME = os.getenv("DUMP_SHEET_NAME", "RAW_dump")
 SEEN_SHEET_NAME = os.getenv("SEEN_SHEET_NAME", "seen")
 RAW_LOCAL_PATH = os.getenv("RAW_LOCAL_PATH", "").strip()
+IGNORE_SEEN = os.getenv("IGNORE_SEEN", "false").strip().lower() in {"1", "true", "yes", "y"}
 
 OUTDIR = Path(os.getenv("OUTDIR", "out"))
 DEBUGDIR = OUTDIR / "debug"
@@ -608,7 +609,8 @@ def run():
         detail_from = detail_to = "manual"
     else:
         targets, rss_count, detail_count, detail_from, detail_to = collect_targets()
-        targets = [target for target in targets if target.acpt_no not in seen_set]
+        if not IGNORE_SEEN:
+            targets = [target for target in targets if target.acpt_no not in seen_set]
         if LIMIT > 0:
             targets = targets[:LIMIT]
 
@@ -652,7 +654,7 @@ def run():
             if dump_ws is not None and pending_dump_rows:
                 append_rows_chunked(dump_ws, pending_dump_rows, min_cols=220, chunk=200)
                 pending_dump_rows.clear()
-            if pending_seen_rows:
+            if not RAW_LOCAL_PATH and pending_seen_rows:
                 append_rows_chunked(seen_ws, pending_seen_rows, min_cols=3, chunk=200)
                 pending_seen_rows.clear()
 

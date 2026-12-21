@@ -16,6 +16,11 @@ on:
         required: false
         default: "200"
         type: string
+      ignore_seen:
+        description: "seen을 무시하고 지정 기간을 다시 수집 (실패 복구용)"
+        required: false
+        default: false
+        type: boolean
       sort_after_write:
         description: "백필 후 시트를 접수번호 날짜순으로 재정렬"
         required: false
@@ -50,6 +55,7 @@ jobs:
       # RAW 원본은 실행 중 로컬 JSON으로 두 파서에 전달합니다. 매 실행마다
       # Google Sheets RAW_dump에 누적하면 2천만 셀 제한에 도달할 수 있습니다.
       RAW_LOCAL_PATH: "kind_raw_records.json"
+      IGNORE_SEEN: ${{ inputs.ignore_seen || 'false' }}
       SEEN_SHEET_NAME: "seen"
       RIGHTS_SHEET_NAME: "K_유상증자"
       BOND_SHEET_NAME: "K_주식연계채권"
@@ -83,3 +89,6 @@ jobs:
 
       - name: Run bonds parser
         run: python main_parse_bonds.py
+
+      - name: Mark processed disclosures as seen
+        run: python mark_seen.py

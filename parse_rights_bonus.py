@@ -1576,7 +1576,17 @@ def run_parser():
         print("[INFO] 이번 실행에서 파싱할 KIND 원본 데이터가 없습니다.")
         return
 
-    row_map, value_map = _build_row_maps(rights_ws)
+    existing_values = rights_ws.get_all_values()
+    existing_body = [
+        _pad_row_values(row)
+        for row in existing_values[1:]
+        if any(str(cell).strip() for cell in row)
+    ]
+    body_by_key = {}
+    for values in existing_body:
+        key = _sheet_key_from_values(values)
+        if key[0] and key[1]:
+            body_by_key[key] = values
 
     ok = 0
     skip = 0
@@ -1590,21 +1600,24 @@ def run_parser():
         try:
             if any(x in title_n for x in ["유상증자결정", "무상증자결정", "유무상증자결정"]):
                 if "유무상증자결정" in title_n:
-                    deleted = _delete_legacy_merged_row(rights_ws, row_map, value_map, acpt_no)
-                    if deleted:
-                        print(f"[CLEANUP] legacy 유무 row 삭제 완료 :: {acpt_no} {title}")
+                    legacy_key = (str(acpt_no).strip(), "유무")
+                    if body_by_key.pop(legacy_key, None) is not None:
+                        print(f"[CLEANUP] legacy 유무 row 삭제 예정 :: {acpt_no} {title}")
 
                 parsed_rows = parse_rights_bonus_record(rec)
 
-                # row=2에 개별 insert 되므로 reversed로 처리해야 최종 시트에서 유가 위, 무가 아래로 유지됨
                 rec_results = []
                 for row, missing, suspicious in reversed(parsed_rows):
-                    mode, rownum = _upsert_rights_bonus_row(
-                        rights_ws,
-                        row_map,
-                        value_map,
-                        row,
-                    )
+                    values = _row_dict_to_values(row)
+                    key = _sheet_key_from_values(values)
+                    if not key[0] or not key[1]:
+                        mode = "skip"
+                    elif key in body_by_key:
+                        mode = "update" if body_by_key[key] != values else "skip"
+                        body_by_key[key] = values
+                    else:
+                        body_by_key[key] = values
+                        mode = "insert"
                     rec_results.append(f"{row.get('구분', '')}:{mode}")
                     if mode in ("insert", "update", "skip"):
                         ok += 1
@@ -1618,10 +1631,27 @@ def run_parser():
             fail += 1
             print(f"[FAIL] {acpt_no} {title} :: {e}")
 
+    body = sorted(
+        body_by_key.values(),
+        key=lambda row: str(row[RCEPT_IDX]).strip(),
+        reverse=True,
+    )
+    old_body_len = max(len(existing_values) - 1, 0)
+    if body:
+        end_col = _col_to_a1(len(RIGHTS_BONUS_HEADERS))
+        rights_ws.update(
+            range_name=f"A2:{end_col}{len(body) + 1}",
+            values=body,
+            value_input_option="USER_ENTERED",
+        )
+    if len(body) < old_body_len:
+        end_col = _col_to_a1(len(RIGHTS_BONUS_HEADERS))
+        rights_ws.batch_clear([f"A{len(body) + 2}:{end_col}{old_body_len + 1}"])
+
     print(f"[DONE][RIGHTS_BONUS] ok={ok} skip={skip} fail={fail}")
-    if SORT_AFTER_WRITE:
-        sorted_rows = sort_sheet_by_receipt(rights_ws)
-        print(f"[SORT] {RIGHTS_SHEET_NAME} 날짜순 정렬 완료 :: rows={sorted_rows}")
+    print(f"[SORT] {RIGHTS_SHEET_NAME} 날짜순 정렬 완료 :: rows={len(body)}")
+    if fail:
+        raise RuntimeError(f"유상/무상증자 파싱 실패 {fail}건")
 
 
 if __name__ == "__main__":
