@@ -2,6 +2,7 @@
 import os
 import re
 import json
+from pathlib import Path
 import time
 from typing import Dict, List, Tuple, Optional, Any
 
@@ -21,6 +22,7 @@ BOND_SHEET_NAME = os.getenv("BOND_SHEET_NAME", "K_주식연계채권")
 
 RUN_ONLY_ACPTNO = os.getenv("RUN_ONLY_ACPTNO", "").strip()
 SORT_AFTER_WRITE = os.getenv("SORT_AFTER_WRITE", "false").strip().lower() in {"1", "true", "yes", "y"}
+LOCAL_RAW_PATH = os.getenv("RAW_LOCAL_PATH", "").strip()
 
 
 def sort_sheet_by_receipt(ws, receipt_idx: int = -1) -> int:
@@ -92,8 +94,7 @@ def ensure_header(ws, headers):
 def safe_cell(row: List[str], idx: int) -> str:
     return row[idx] if idx < len(row) else ""
 
-def load_raw_records(raw_ws) -> List[Dict[str, Any]]:
-    values = raw_ws.get_all_values()
+def _raw_values_to_records(values: List[List[str]]) -> List[Dict[str, Any]]:
     if not values:
         return []
 
@@ -163,6 +164,32 @@ def load_raw_records(raw_ws) -> List[Dict[str, Any]]:
 
     records.sort(key=lambda x: x["acpt_no"])
     return records
+
+
+def load_raw_records(raw_ws) -> List[Dict[str, Any]]:
+    """Load the legacy RAW_dump worksheet."""
+    if raw_ws is None:
+        return []
+    return _raw_values_to_records(raw_ws.get_all_values())
+
+
+def load_raw_records_prefer_local(raw_ws=None) -> List[Dict[str, Any]]:
+    """Load the current run's local RAW snapshot when configured.
+
+    A local snapshot keeps the large staging payload out of Google Sheets. The
+    worksheet remains a backwards-compatible fallback for manual runs that do
+    not set RAW_LOCAL_PATH.
+    """
+    if LOCAL_RAW_PATH:
+        path = Path(LOCAL_RAW_PATH)
+        if path.exists():
+            try:
+                values = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(values, list):
+                    return _raw_values_to_records(values)
+            except Exception as exc:
+                print(f"[WARN] 로컬 RAW 스냅샷을 읽지 못했습니다: {exc}")
+    return load_raw_records(raw_ws)
 
 def normalize_text(x: Any) -> str:
     if x is None:

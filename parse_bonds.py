@@ -2,8 +2,8 @@
 import re
 
 from parse_common import (
-    RAW_SHEET_NAME, BOND_SHEET_NAME, RUN_ONLY_ACPTNO,
-    gs_open, ensure_ws, ensure_header, load_raw_records, upsert_structured_row,
+    RAW_SHEET_NAME, BOND_SHEET_NAME, RUN_ONLY_ACPTNO, LOCAL_RAW_PATH,
+    gs_open, ensure_ws, ensure_header, load_raw_records_prefer_local, upsert_structured_row,
     SORT_AFTER_WRITE, sort_sheet_by_receipt,
     clean_title, is_correction_title, extract_correction_after_map,
     detect_company_from_tables, extract_company_name_from_title,
@@ -1507,7 +1507,7 @@ def parse_bond_record(rec: Dict[str, Any]):
 def run_parser():
     sh = gs_open()
 
-    raw_ws = ensure_ws(sh, RAW_SHEET_NAME, rows=5000, cols=250)
+    raw_ws = None if LOCAL_RAW_PATH else ensure_ws(sh, RAW_SHEET_NAME, rows=5000, cols=250)
     bond_ws = ensure_ws(sh, BOND_SHEET_NAME, rows=3000, cols=max(40, len(BOND_HEADERS) + 5))
 
     ensure_header(bond_ws, BOND_HEADERS)
@@ -1526,12 +1526,12 @@ def run_parser():
             row_cache[receipt] = row_num
             value_cache[receipt] = values
 
-    records = load_raw_records(raw_ws)
+    records = load_raw_records_prefer_local(raw_ws)
     if RUN_ONLY_ACPTNO:
         records = [r for r in records if r["acpt_no"] == RUN_ONLY_ACPTNO]
 
     if not records:
-        print("[INFO] RAW_dump에 파싱할 데이터가 없습니다.")
+        print("[INFO] 이번 실행에서 파싱할 KIND 원본 데이터가 없습니다.")
         return
 
     ok = 0

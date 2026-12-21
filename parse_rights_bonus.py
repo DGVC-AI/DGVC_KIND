@@ -15,12 +15,13 @@ import pandas as pd
 from parse_common import (
     RAW_SHEET_NAME,
     RIGHTS_SHEET_NAME,
+    LOCAL_RAW_PATH,
     RUN_ONLY_ACPTNO,
     SORT_AFTER_WRITE,
     gs_open,
     ensure_ws,
     ensure_header,
-    load_raw_records,
+    load_raw_records_prefer_local,
     sort_sheet_by_receipt,
     clean_title,
     is_correction_title,
@@ -1562,17 +1563,17 @@ def parse_rights_bonus_record(rec: Dict[str, Any]):
 def run_parser():
     sh = gs_open()
 
-    raw_ws = ensure_ws(sh, RAW_SHEET_NAME, rows=5000, cols=250)
+    raw_ws = None if LOCAL_RAW_PATH else ensure_ws(sh, RAW_SHEET_NAME, rows=5000, cols=250)
     rights_ws = ensure_ws(sh, RIGHTS_SHEET_NAME, rows=3000, cols=max(40, len(RIGHTS_BONUS_HEADERS) + 5))
 
     ensure_header(rights_ws, RIGHTS_BONUS_HEADERS)
 
-    records = load_raw_records(raw_ws)
+    records = load_raw_records_prefer_local(raw_ws)
     if RUN_ONLY_ACPTNO:
         records = [r for r in records if r["acpt_no"] == RUN_ONLY_ACPTNO]
 
     if not records:
-        print("[INFO] RAW_dump에 파싱할 데이터가 없습니다.")
+        print("[INFO] 이번 실행에서 파싱할 KIND 원본 데이터가 없습니다.")
         return
 
     row_map, value_map = _build_row_maps(rights_ws)

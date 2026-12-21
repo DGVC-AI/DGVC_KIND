@@ -55,6 +55,7 @@ GOOGLE_CREDENTIALS_JSON = (
 
 DUMP_SHEET_NAME = os.getenv("DUMP_SHEET_NAME", "RAW_dump")
 SEEN_SHEET_NAME = os.getenv("SEEN_SHEET_NAME", "seen")
+RAW_LOCAL_PATH = os.getenv("RAW_LOCAL_PATH", "").strip()
 
 OUTDIR = Path(os.getenv("OUTDIR", "out"))
 DEBUGDIR = OUTDIR / "debug"
@@ -459,10 +460,12 @@ def gs_open():
     gc = gspread.service_account_from_dict(creds)
     sh = gc.open_by_key(GOOGLE_SHEET_ID)
 
-    try:
-        dump_ws = sh.worksheet(DUMP_SHEET_NAME)
-    except gspread.WorksheetNotFound:
-        dump_ws = sh.add_worksheet(title=DUMP_SHEET_NAME, rows=3000, cols=250)
+    dump_ws = None
+    if not RAW_LOCAL_PATH:
+        try:
+            dump_ws = sh.worksheet(DUMP_SHEET_NAME)
+        except gspread.WorksheetNotFound:
+            dump_ws = sh.add_worksheet(title=DUMP_SHEET_NAME, rows=3000, cols=250)
 
     try:
         seen_ws = sh.worksheet(SEEN_SHEET_NAME)
@@ -595,6 +598,9 @@ def run():
     _, dump_ws, seen_ws = gs_open()
     seen_set = load_seen_from_sheet(seen_ws)
 
+    if RAW_LOCAL_PATH:
+        Path(RAW_LOCAL_PATH).write_text("[]", encoding="utf-8")
+
     if RUN_ONE_ACPTNO:
         targets = [Target(acpt_no=RUN_ONE_ACPTNO, title=f"MANUAL_{RUN_ONE_ACPTNO}", link="")]
         rss_count = 0
@@ -639,10 +645,11 @@ def run():
 
         ok = 0
         pending_dump_rows: List[List[str]] = []
+        all_local_raw_rows: List[List[str]] = []
         pending_seen_rows: List[List[str]] = []
 
         def flush_pending():
-            if pending_dump_rows:
+            if dump_ws is not None and pending_dump_rows:
                 append_rows_chunked(dump_ws, pending_dump_rows, min_cols=220, chunk=200)
                 pending_dump_rows.clear()
             if pending_seen_rows:
@@ -663,7 +670,10 @@ def run():
                     run_ts=run_ts,
                 )
 
-                pending_dump_rows.extend(rows)
+                if RAW_LOCAL_PATH:
+                    all_local_raw_rows.extend(rows)
+                else:
+                    pending_dump_rows.extend(rows)
                 pending_seen_rows.append(
                     [t.acpt_no, t.title, datetime.now().strftime("%Y-%m-%d %H:%M:%S")]
                 )
@@ -680,6 +690,12 @@ def run():
             time.sleep(0.5)
 
         flush_pending()
+        if RAW_LOCAL_PATH:
+            Path(RAW_LOCAL_PATH).write_text(
+                json.dumps(all_local_raw_rows, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            print(f"[LOCAL_RAW] rows={len(all_local_raw_rows)} path={RAW_LOCAL_PATH}")
         context.close()
         browser.close()
 
